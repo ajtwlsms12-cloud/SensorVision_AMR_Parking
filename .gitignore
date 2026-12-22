@@ -221,3 +221,9 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# AMR Parking
+archive/
+results/*.csv
+results/*
+!results/.gitkeep
