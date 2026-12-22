@@ -1,0 +1,20 @@
+# Gazebo -> ROS 2 topics used by the vision modules.
+# /clock is bridged by start.sh. /amr/cmd_vel and /amr/lift are deliberately not bridged:
+# scripts/drive.py publishes them all the time and holds the safety checks.
+- {gz_topic_name: /amr/front_lidar/scan, ros_topic_name: /front_lidar/scan, gz_type_name: gz.msgs.LaserScan, ros_type_name: sensor_msgs/msg/LaserScan, direction: GZ_TO_ROS}
+- {gz_topic_name: /amr/rear_lidar/scan, ros_topic_name: /rear_lidar/scan, gz_type_name: gz.msgs.LaserScan, ros_type_name: sensor_msgs/msg/LaserScan, direction: GZ_TO_ROS}
+- {gz_topic_name: /amr/camera/image, ros_topic_name: /camera/image, gz_type_name: gz.msgs.Image, ros_type_name: sensor_msgs/msg/Image, direction: GZ_TO_ROS}
+- {gz_topic_name: /amr/camera/depth_image, ros_topic_name: /camera/depth_image, gz_type_name: gz.msgs.Image, ros_type_name: sensor_msgs/msg/Image, direction: GZ_TO_ROS}
+- {gz_topic_name: /amr/camera/camera_info, ros_topic_name: /camera/camera_info, gz_type_name: gz.msgs.CameraInfo, ros_type_name: sensor_msgs/msg/CameraInfo, direction: GZ_TO_ROS}
+# Wheel odometry: drifts like a real robot. It is not the simulator's true position.
+- {gz_topic_name: /amr/odom, ros_topic_name: /odom, gz_type_name: gz.msgs.Odometry, ros_type_name: nav_msgs/msg/Odometry, direction: GZ_TO_ROS}
+- {gz_topic_name: /amr/tf, ros_topic_name: /tf, gz_type_name: gz.msgs.Pose_V, ros_type_name: tf2_msgs/msg/TFMessage, direction: GZ_TO_ROS}
+# Guided entry: drive.py reports that A is held and receives a speed proposal and the phase.
+- {gz_topic_name: /amr/align/active, ros_topic_name: /align/active, gz_type_name: gz.msgs.Boolean, ros_type_name: std_msgs/msg/Bool, direction: GZ_TO_ROS}
+- {gz_topic_name: /amr/align/cmd_vel, ros_topic_name: /align/cmd_vel, gz_type_name: gz.msgs.Twist, ros_type_name: geometry_msgs/msg/Twist, direction: ROS_TO_GZ}
+- {gz_topic_name: /amr/align/state, ros_topic_name: /align/state, gz_type_name: gz.msgs.StringMsg, ros_type_name: std_msgs/msg/String, direction: ROS_TO_GZ}
+# Lift: load and height sensors, the operator's request and the decision of lift_monitor.py.
+- {gz_topic_name: /amr/lift_load, ros_topic_name: /lift/load, gz_type_name: gz.msgs.Wrench, ros_type_name: geometry_msgs/msg/WrenchStamped, direction: GZ_TO_ROS}
+- {gz_topic_name: /amr/lift_joints, ros_topic_name: /lift/joints, gz_type_name: gz.msgs.Model, ros_type_name: sensor_msgs/msg/JointState, direction: GZ_TO_ROS}
+- {gz_topic_name: /amr/lift_guard/request, ros_topic_name: /lift/request, gz_type_name: gz.msgs.Boolean, ros_type_name: std_msgs/msg/Bool, direction: GZ_TO_ROS}
+- {gz_topic_name: /amr/lift_guard/state, ros_topic_name: /lift/state, gz_type_name: gz.msgs.StringMsg, ros_type_name: std_msgs/msg/String, direction: ROS_TO_GZ}

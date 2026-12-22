@@ -1,9 +1,19 @@
-"""Manual AMR driver. Gazebo poses guard the simulated demonstration."""
-import sys,os,time,math,signal,select,fcntl
+"""Manual AMR driver. Gazebo poses guard the simulated demonstration.
+
+With sensors (start.sh drive sensors) the A key follows the speed proposed by
+vision/align_controller.py, and the I key and driving with a car follow vision/lift_monitor.py.
+Gazebo poses are then used only to wait for the start. This program still decides what is sent
+to the robot, and K lowers the lift without any of the vision programs.
+"""
+import sys,os,time,math,signal,select,fcntl,json
 from gz.transport13 import Node
 from gz.msgs10.twist_pb2 import Twist
 from gz.msgs10.double_pb2 import Double
 from gz.msgs10.pose_v_pb2 import Pose_V
+from gz.msgs10.boolean_pb2 import Boolean
+from gz.msgs10.stringmsg_pb2 import StringMsg
+from gz.msgs10.odometry_pb2 import Odometry
+from gz.msgs10.model_pb2 import Model
 
 TOP=.230
 snapshot=None
@@ -27,6 +37,30 @@ def receive(m):
     stamp=m.header.stamp.sec+1e-9*m.header.stamp.nsec
     snapshot=(time.monotonic(),stamp,platform.position.z,along,cross,err,c.z,name[4:],r.x,r.y,angle)
 
+# Sensor guidance, bridged from ROS 2 by vision/bridge.yaml
+PHASES={'ALIGN':'LINE-UP','CHECK':'CHECK','ENTER':'ENTER','DONE':'DONE','BACK':'RETRY','LOST':'LOST','FAILED':'FAILED'}
+proposal=(0.,0.,0.)
+phase='WAIT'
+def receive_proposal(m):
+    global proposal
+    proposal=(time.monotonic(),m.linear.x,m.angular.z)
+def receive_phase(m):
+    global phase
+    phase='BLOCKED' if 'in the way' in m.data else PHASES.get(m.data.split(' ')[0],'WAIT')
+odometry=(0.,0.,False)      # received, simulation time, moving
+height=(0.,0.)              # received, lift height
+guard=(0.,{})               # received, state of vision/lift_monitor.py
+def receive_odometry(m):
+    global odometry
+    odometry=(time.monotonic(),m.header.stamp.sec+1e-9*m.header.stamp.nsec,abs(m.twist.linear.x)>.012 or abs(m.twist.angular.z)>.025)
+def receive_height(m):
+    global height
+    height=(time.monotonic(),sum(j.axis1.position for j in m.joint))
+def receive_guard(m):
+    global guard
+    guard=(time.monotonic(),json.loads(m.data))
+def clamp(v,limit):return max(-limit,min(limit,v))
+
 def end(*_):raise SystemExit
 def main():
     lock=open(os.environ.get('AMR_LOCK','/tmp/low-amr-drive.lock'),'a')
@@ -36,6 +70,14 @@ def main():
     node.subscribe(Pose_V,'/world/parking/dynamic_pose/info',receive)
     pub=node.advertise('/amr/cmd_vel',Twist)
     lift=node.advertise('/amr/lift',Double)
+    active=node.advertise('/amr/align/active',Boolean)
+    node.subscribe(Twist,'/amr/align/cmd_vel',receive_proposal)
+    node.subscribe(StringMsg,'/amr/align/state',receive_phase)
+    request=node.advertise('/amr/lift_guard/request',Boolean)
+    node.subscribe(Odometry,'/amr/odom',receive_odometry)
+    node.subscribe(Model,'/amr/lift_joints',receive_height)
+    node.subscribe(StringMsg,'/amr/lift_guard/state',receive_guard)
+    sensors=False;look=0;lifting=False
     for sig in [signal.SIGHUP,signal.SIGINT,signal.SIGTERM]:signal.signal(sig,end)
     buf=b'';line='';last=0
     try:
@@ -57,8 +99,17 @@ def main():
             now=time.monotonic()
             keys=set(line) if now-last<.25 else set()
             fresh=keys-previous;previous=keys
+            if not sensors and (fresh or now>look):
+                sensors='/amr/front_lidar/scan' in node.topic_list();look=now+1
+                if sensors:old=None
             tm,t,h,dx,dy,da,z,name,x,y,a=snapshot
+            g={}
+            if sensors:
+                tm=min(odometry[0],height[0]);t=odometry[1];h=height[1]
+                if now-guard[0]<.5:g=guard[1]
             if old is None or t<old[0]:stationary=t
+            elif sensors:
+                if odometry[2]:stationary=t
             elif t>old[0] and (math.hypot(x-old[1],y-old[2])>.012*(t-old[0]) or abs(math.remainder(a-old[3],2*math.pi))>.025*(t-old[0])):stationary=t
             old=t,x,y,a
             stale=now-tm>1.0
@@ -66,21 +117,37 @@ def main():
             down=h<.002;up=h>TOP-.002
             busy=not (down or up) or (target is not None and abs(h-target)>.002)
             stopped=t-stationary>.25
+            carried=up and z>.11 and abs(dx)<.14 and abs(dy)<.075
+            if sensors:
+                aligned=g.get('ready',False)
+                carried=up and lifting and g.get('drive',False)
+                if down and not g.get('empty',True):busy=True      # something still rests on the pads
             if fresh & set('IK'):
                 if stale or not stopped or keys & set('UDLRA'):
                     warn='STOP';until=now+2
                 elif 'K' in fresh:
-                    target=0.;until=0
+                    target=0.;until=0;lifting=False
+                elif sensors and not down:pass                     # already up or on the way
                 elif aligned:
-                    target=TOP;until=0
+                    target=h if sensors else TOP;until=0;lifting=sensors
                 else:warn='ALIGN';until=now+2
+            if lifting and g:
+                # Height proposed by lift_monitor.py. If it falls silent, the lift stays where it is
+                if g['phase']!='IDLE':target=clamp(g['target'],TOP)
+                if g['phase']=='REJECT' and down:lifting=False;target=0.;warn='REJECT';until=now+4
             if target is not None:
                 lift.publish(Double(data=target/3))
-                busy=abs(h-target)>.002
-            msg=Twist()
-            carried=up and z>.11 and abs(dx)<.14 and abs(dy)<.075
+                busy=busy and sensors or abs(h-target)>.002
+            if lifting and not up:busy=True
+            msg=Twist();guided=False
             if not stale and not busy and (down or carried) and not keys & set('IK'):
-                if 'A' in keys and down:
+                if 'A' in keys and down and sensors:
+                    # Never fall back to simulator positions: without a recent proposal, stand still
+                    guided=True
+                    if now-proposal[0]<.5:
+                        msg.linear.x=clamp(proposal[1],.25)
+                        msg.angular.z=clamp(proposal[2],.40)
+                elif 'A' in keys and down:
                     if abs(dy)<.03 and abs(da)<.012 and abs(dx)<6.5:
                         msg.linear.x=math.copysign(min(.95,abs(dx)*1.50),dx) if abs(dx)>.009 else 0.
                     else:warn='ALIGN';until=now+.5
@@ -88,10 +155,17 @@ def main():
                     msg.linear.x=(.80 if up else 1.50)*(('U' in keys)-('D' in keys))
                     msg.angular.z=(.40 if up else .80)*(('L' in keys)-('R' in keys))
             pub.publish(msg)
+            active.publish(Boolean(data=guided))
+            request.publish(Boolean(data=lifting))
             if now-report>.15:
-                status=('PAUSE' if stale else warn if now<until else 'LIFT' if busy else
+                status=('PAUSE' if stale else warn if now<until else
+                        g.get('phase','WAIT') if lifting and g.get('phase') not in ('IDLE','RAISE','CARRY') else 'LIFT' if busy else
+                        (phase if now-proposal[0]<.5 else 'WAIT') if guided else
                         'CARRY' if carried else 'LOWER' if up else 'MOVING' if not stopped else 'READY' if aligned else 'DRIVE')
-                print(status,name,round(h*1000),round(dx*1000),round(dy*1000),flush=True)
+                where=[round(dx*1000),round(dy*1000)]
+                if sensors:
+                    name='SENSOR';where=[round(v*1000) for v in g.get('offset') or ()] or ['-','-']
+                print(status,name,round(h*1000),*where,flush=True)
                 report=now
     finally:
         for _ in range(8):pub.publish(Twist());time.sleep(.03)
