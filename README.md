@@ -28,8 +28,78 @@ bash start.sh
 
 - 방향키로 전후진·회전한다. Space로 정지하고 C로 현재 AMR을 다시 본다. 정지 명령 이후 감속 거리가 있다.
 - 출발 위치에서 A를 누른 채 READY가 되면 놓는다. 정지 후 I로 올리고 CARRY가 되면 후진한다. 주차 칸에서 완전히 나온 뒤 회전한다. 정지한 뒤 K로 내리고 리프트가 0 mm가 되면 직선으로 빠져나온다.
-- A는 시뮬레이터 좌표를 이용한 직선 정렬 보조다. 카메라 인식이나 장애물 회피는 구현되지 않았다. 차체와 리프트는 시뮬레이션 모델이며 실제 장비의 하중 성능을 보증하지 않는다.
+- 센서 없이 실행하면 A는 시뮬레이터 좌표를 이용한 직선 정렬 보조다. 센서 모드에서는 라이다로 정렬하고 진입한다(아래 차 밑 진입). 카메라 인식은 구현되지 않았고, 장애물은 A로 진입할 때 앞뒤의 낮은 물체만 감지한다. 차체와 리프트는 시뮬레이션 모델이며 실제 장비의 하중 성능을 보증하지 않는다.
 - 다른 터미널에서 `python3 scripts/control.py status`로 위치를 읽고 `python3 scripts/camera.py 0`으로 전체 주차장을 볼 수 있다. ROS 명령은 `source /opt/ros/jazzy/setup.bash` 후 사용한다.
+
+## 컨테이너 새로 만들기
+
+gazebo-lab 컨테이너가 없는 Linux 또는 WSL에서는 프로젝트 폴더에서 아래 명령을 한 번 실행한다. `docker/Dockerfile`로 이미지를 만들고 이 폴더를 `/opt/amr-parking`에 연결한 컨테이너를 켠다. 같은 이름의 컨테이너가 이미 있으면 새로 만들지 않고 켜기만 한다.
+
+```bash
+bash docker/run.sh
+```
+
+이후에는 위 실행 방법과 같다. 패키지를 추가할 때는 컨테이너 안에 직접 설치하지 말고 Dockerfile에 적어 함께 관리한다. Dockerfile을 바꾸면 컨테이너를 지우고 다시 실행해야 반영된다. 프로젝트 폴더는 호스트에 있으므로 컨테이너를 지워도 남는다.
+
+## 센서
+
+모드 뒤에 `sensors`를 붙이면 라이다 2개와 RGB-D 카메라를 단 AMR, ROS 브리지, RViz가 함께 실행된다. 붙이지 않으면 센서 없이 기존과 같게 실행된다. 렌더링이 추가되므로 더 느리다.
+
+```bash
+bash start.sh drive sensors
+```
+
+| ROS 토픽 | 내용 |
+|---|---|
+| /front_lidar/scan, /rear_lidar/scan | 앞뒤 180° 2D 라이다. 높이 0.075 m라 차량은 타이어만 보인다 |
+| /camera/image, /camera/depth_image, /camera/camera_info | 전방 RGB-D 카메라 640×360. 색과 거리의 픽셀이 같다 |
+| /odom, /tf | 바퀴 오도메트리. 시뮬레이터 정답이 아니며 오차가 쌓인다 |
+
+센서 위치와 성능은 `vision/sensors.py`에서 바꾼다. 이미지는 크기가 커서 Best Effort로 받으면 유실될 수 있으므로 Reliable로 구독한다. 시험은 `source /opt/ros/jazzy/setup.bash` 후 `python3 tests/verify_sensors.py`로 실행한다.
+
+### 앞차 위치 표시
+
+센서 모드에서는 `vision/tire_detector.py`가 함께 실행되어, 라이다에 보이는 타이어로 로봇 앞 차량의 중심과 각도를 계산한다. 이 프로그램은 표시만 하며 로봇을 움직이지 않는다. RViz에 타이어(초록), 차체 윤곽, 중심선(노랑)이 나타난다. 계산에 시뮬레이터 좌표를 쓰지 않는다.
+
+| ROS 토픽 | 내용 |
+|---|---|
+| /target_car/pose | 로봇 기준 차량 중심과 각도. 찾았을 때만 발행한다 |
+| /target_car/status | FOUND와 값, 또는 NOT FOUND와 이유 |
+| /target_car/markers | RViz 표시 |
+
+처음 찾을 때는 타이어가 3개 이상 보여야 한다. 한 번 찾은 차는 크기를 기억해 계속 추적하므로, 차 밑으로 들어가 2개만 보이는 구간에서도 위치가 이어진다(TRACKING). 차량 앞뒤는 구분하지 않는다. `python3 tests/tire_cases.py`는 다른 차량 크기, 꺾인 바퀴, 가림, 센서 오차를 계산으로 만든 스캔으로 시험하고, `python3 tests/verify_tire_detector.py`는 Gazebo의 실제 위치와 비교한다.
+
+### 차 밑 진입 (A 키)
+
+`vision/align_controller.py`가 앞차 위치로 정렬과 진입 속도를 계산해 `/align/cmd_vel`로 제안하고, A를 누르고 있는 동안 `scripts/drive.py`가 속도 상한을 확인해 로봇에 보낸다. 키를 놓거나 제안이 0.5초 넘게 끊기면 정지한다. 이때 시뮬레이터 좌표 방식으로 되돌아가지 않는다. RViz에서 대상 차가 맞는지 먼저 확인하고 A를 누른다. DONE이 나오면 키를 놓고 I로 올린다(아래 인양 확인).
+
+조종 창에는 ALIGN이 LINE-UP, BACK이 RETRY로 표시된다. 앞이 막히면 BLOCKED, 제안이 없으면 WAIT가 나온다. LOST나 FAILED에서는 키를 놓고 위치를 확인한 뒤 다시 누른다.
+
+| 상태 | 동작 |
+|---|---|
+| ALIGN | 차 중심 3.6 m 앞까지 중심선을 따라간다 |
+| CHECK | 멈춰서 타이어 4개, 좌우 15 mm, 각도 0.5° 이내를 5번 연속 확인한다 |
+| ENTER | 0.2 m/s, 마지막 0.3 m는 0.05 m/s로 들어간다 |
+| DONE | 차 중심. ready to lift가 나오면 인양할 수 있는 위치다 |
+| BACK | 30 mm 또는 1.5°를 넘게 벗어나면 후진해 다시 맞춘다. 최대 3번 |
+| LOST, FAILED | 차를 3초 넘게 못 봤거나 재시도를 다 썼다. 멈추고 사람을 기다린다 |
+
+진행 방향 0.5 m 안에 라이다 높이(7.5 cm)의 물체가 보이면 멈춘다. 더 높거나 낮은 물체와 로봇 옆은 보지 못한다. `python3 tests/align_cases.py`는 계산으로 만든 모의 주행, `python3 tests/verify_align.py`는 Gazebo 주행 시험이다. 그중 lift는 실제 `drive.py`로 진입부터 하차까지, crash는 진입 중 제어 프로그램이 죽는 상황, refuse는 어긋난 위치에서의 인양 거부, slip은 운반 중 미끄러짐과 인양 판단 프로그램이 죽는 상황을 시험한다.
+
+### 인양 확인 (I, K 키)
+
+센서 모드에서는 `vision/lift_monitor.py`가 라이다와 패드 아래 하중 센서로 인양을 판단한다. I를 한 번 누르면 아래 순서로 진행하고, `scripts/drive.py`가 제안된 높이로 리프트를 움직인다.
+
+| 단계 | 확인 | 맞지 않으면 |
+|---|---|---|
+| 시작 | 정지, 타이어 4개, 앞뒤 30 mm, 좌우 20 mm(각도 포함) 이내 | ALIGN 표시, 올리지 않음 |
+| 180 mm에서 정지 (WEIGH) | 무게 1,000~2,500 kg, 하중 중심 좌우 45 mm, 앞뒤 300 mm 이내 | REJECT 표시, 스스로 내림 |
+| 230 mm (WEIGH) | 같은 조건을 다시 확인 | BADLOAD 표시, 주행 금지 |
+| 운반 (CARRY) | 하중 중심 이동 30 mm(가속·감속 중 120 mm), 무게 변화 30% 이내 | SLIP 표시, 주행 금지 |
+
+BADLOAD와 SLIP에서는 주변을 확인하고 K로 내린다. K는 정지 상태라면 비전 프로그램이 멈춰도 동작한다. 하중이 남아 있으면 내린 뒤에도 주행하지 않는다. 기준값은 `vision/lift_logic.py`에 있다. `python3 tests/lift_cases.py`는 계산으로 만든 하중으로 판단을 시험한다.
+
+센서 모드의 조종 창에는 차량 이름 대신 SENSOR가 나온다. Offset은 라이다로 잰 차 중심이며, 운반 중에는 인양 직후부터 하중 중심이 움직인 거리다. 값이 없으면 -로 나온다.
 
 ## 파일 위치
 
@@ -39,10 +109,12 @@ bash start.sh
 | models/low_amr/ | AMR 물리 모델과 외형 |
 | config/ | Gazebo 화면 설정 |
 | data/ | 주차 칸과 차량 제원 CSV |
+| docker/ | 개발 환경 Dockerfile과 컨테이너 실행 |
 | scripts/ | 모델 생성, 실행 준비, 조종, 카메라 |
-| tests/ | 배치·인양·진입·물리 시험 |
+| vision/ | 센서 정의, 앞차 위치 계산, ROS 브리지 설정, 실행 파일, RViz 화면 |
+| tests/ | 배치·인양·진입·물리·센서 시험 |
 | results/ | 시험 결과와 로그. previous/는 이전 결과 |
-| docs/ | 화면 이미지와 과거 작업 기록. history/의 예전 경로는 참고용 |
+| docs/ | [비전 개발 정리](docs/vision-progress.md), 화면 이미지와 과거 작업 기록. history/의 예전 경로는 참고용 |
 | archive/ | 바탕화면 보관본에만 있는 정리 전 원본과 과거 백업 |
 
 ## 확인 및 재생성
