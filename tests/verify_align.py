@@ -23,6 +23,8 @@ if len(sys.argv)!=3 or sys.argv[1]!='--one':
     print('PASS' if not bad else 'FAILED: '+', '.join(bad),f'({time.monotonic()-t:.0f} s)')
     sys.exit(bool(bad))
 case=sys.argv[2]
+wheels=os.getenv('AMR_PICKUP')=='wheels'
+centered=case=='lift' and wheels and os.getenv('CENTERED')=='1'
 os.environ['GZ_PARTITION']=f'align_{case}_{os.getpid()}'
 os.environ['ROS_DOMAIN_ID']=str((53 if os.environ.get('LOCATE')=='true' else 71)+CASES.index(case))
 os.environ['ROS_AUTOMATIC_DISCOVERY_RANGE']='LOCALHOST'
@@ -106,7 +108,8 @@ with tempfile.TemporaryDirectory() as tmp,open(root/f'results/align_{case}.log',
         end=time.monotonic()+50
         while not(len(true)==2 and ' m ' in state[0]):
             assert time.monotonic()<end,f'no data, see results/align_{case}.log';tick(False)
-        if case in('offset','lift'):place(5.4,.30,10)
+        if centered:place(0,0,0)
+        elif case in('offset','lift'):place(5.4,.30,10)
         if case in('refuse','slip'):place(0,.10 if case=='refuse' else 0,0)
         if case in('lift','crash','refuse','slip'):
             shown=root/f'results/align_{case}_driver.log'
@@ -181,19 +184,21 @@ with tempfile.TemporaryDirectory() as tmp,open(root/f'results/align_{case}.log',
             say(f'controller killed: rolled {abs(a-b)*1000:.0f} mm, then {abs(b-c)*1000:.1f} mm; window shows {last}')
             assert abs(b-c)<.002 and abs(a-b)<.40 and last.startswith('WAIT')
             say('ok');sys.exit()
-        done=wait(130,lambda:'ready to lift' in state[0] or phases and phases[-1] in('LOST','FAILED'),True)
-        wait(1,hold=True)
+        if not centered:
+            wait(130,lambda:'ready to lift' in state[0] or phases and phases[-1] in('LOST','FAILED'),True)
+            wait(1,hold=True)
         d,e,a=robot();c=true['car_F1-A02'];moved=math.hypot(c[0]-before[0],c[1]-before[1])*1000
         say(f'end: {state[0]}');say(f'true: along {d*1000:+.1f} mm, side {e*1000:+.1f} mm, angle {a:+.2f} deg, car moved {moved:.2f} mm')
-        assert 'ready to lift' in state[0]
+        if centered:assert 'READY' in shows(),shows()
+        else:assert 'ready to lift' in state[0]
         assert abs(d)<.030 and abs(e)+.78*abs(math.sin(math.radians(a)))<.038 and moved<1
         assert ('BACK' in phases)==(case=='push'),phases
         if case=='lift':
-            wait(.6);keys('I',.15);until('CARRY',14);z=height['car_F1-A02'];c=true['car_F1-A02'];say(f'I key: car raised to {z*1000:.0f} mm')
+            wait(.6);keys('I',.15);until('CARRY',25 if wheels else 14);z=height['car_F1-A02'];c=true['car_F1-A02'];say(f'I key: car raised to {z*1000:.0f} mm')
             assert z>.11
             keys('D',2.8);keys('',1.2);e=true['car_F1-A02'];say(f'carried {math.hypot(e[0]-c[0],e[1]-c[1]):.2f} m, height {height["car_F1-A02"]*1000:.0f} mm')
             assert math.hypot(e[0]-c[0],e[1]-c[1])>1 and height['car_F1-A02']>.11
-            keys('K',.15);keys('',4.6);c=true['car_F1-A02'];a=robot()[0];assert height['lift']<.002 and height['car_F1-A02']<.05
+            keys('K',.15);keys('',12 if wheels else 4.6);c=true['car_F1-A02'];a=robot()[0];assert height['lift']<.002 and height['car_F1-A02']<.05
             keys('D',.6);keys('',1.3);e=true['car_F1-A02'];say(f'lowered and left {abs(robot()[0]-a):.2f} m, car moved {math.hypot(e[0]-c[0],e[1]-c[1])*1000:.1f} mm')
             assert abs(robot()[0]-a)>.3 and math.hypot(e[0]-c[0],e[1]-c[1])<.01
         say('ok')

@@ -11,6 +11,7 @@ The load is judged as a whole (weight and centre), not per pad: with the car mod
 project only three pads touch in the correct position, and all four in a wrong one.
 """
 from dataclasses import dataclass
+import os
 from math import sin
 
 import numpy as np
@@ -19,6 +20,8 @@ TOP = .230
 # The tires leave the floor at about .165. Below that they carry part of the car, and the load centre
 # on the pads says nothing about its position (100 mm wrong when centred). Just above it does.
 CHECK_HEIGHT = .180
+if os.getenv('AMR_PICKUP') == 'wheels':
+    TOP, CHECK_HEIGHT = .115, .060
 READY_ALONG, READY_SIDE = .030, .020       # m, position from the LiDARs before lifting
 READY_TIRES = 4
 SEEN_WITHIN = .6
@@ -34,7 +37,7 @@ MAX_MASS_CHANGE = .30
 EMPTY_MASS = 60.
 WINDOW, CARRY_WINDOW = 1.0, .5             # seconds of load samples; single samples jump a lot
 SETTLE = .3
-RAISE_TIMEOUT = 9.
+RAISE_TIMEOUT = 18. if os.getenv('AMR_PICKUP') == 'wheels' else 9.
 REACHED = .002
 G = 9.80665
 
@@ -59,17 +62,20 @@ class LoadCell:
         while self.samples[0][0] < t - 2.:
             self.samples.pop(0)
 
-    def median(self, t, window):
+    def filtered(self, t, window):
         rows = [s[1:] for s in self.samples if t - window <= s[0] <= t]
-        return np.median(rows, axis=0) if len(rows) >= 10 * window else None
+        # Rolling contacts alternate between sides. Average their impulses over
+        # the same interval instead of taking independent component medians.
+        reducer = np.mean if os.getenv('AMR_PICKUP') == 'wheels' else np.median
+        return reducer(rows, axis=0) if len(rows) >= 10 * window else None
 
     def zero(self, t):
-        m = self.median(t, .5)
+        m = self.filtered(t, .5)
         if m is not None:
             self.tare = m
 
     def load(self, t, window):
-        m = self.median(t, window)
+        m = self.filtered(t, window)
         if m is None or self.tare is None:
             return None
         fz, tx, ty = map(float, m - self.tare)

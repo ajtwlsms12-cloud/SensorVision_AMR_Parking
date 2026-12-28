@@ -8,9 +8,23 @@ app.title('AMR 01 | Ubuntu')
 app.configure(bg='#142436')
 app.attributes('-topmost',True)
 status=tk.StringVar(value='Starting Gazebo...')
-for label in ['AMR 01    /    DRIVE + LIFT',status,'↑ Forward     ↓ Reverse\n← Left              Right →','A  Align     I  Lift     K  Lower','G  Go to bay     M  Move car\nany key  Stop','C  Camera    Space  Stop    Esc  Exit']:
+wheels=os.getenv('AMR_PICKUP')=='wheels'
+twin=os.getenv('AMR_PICKUP')=='twin'
+header='AMR 01    /    WHEEL GRIP' if wheels else 'AMR 01    /    DRIVE + LIFT'
+pickup='A  Align    I  Grip    K  Release' if wheels else 'A  Align     I  Lift     K  Lower'
+labels=[header,status,'↑ Forward     ↓ Reverse\n← Left              Right →',pickup,'G  Go to bay     M  Move car\nany key  Stop','C  Camera    Space  Stop    Esc  Exit']
+if twin:
+    app.title('AMR | Twin axle carriers')
+    profile=os.getenv('AMR_CAR','sedan')
+    labels=['TWIN AMR    /    '+('CUSTOM' if ',' in profile else profile.upper()),status,
+            'A  Hold to align both axles','I  Grip    K  Release','↑ Forward     ↓ Reverse\n← Slide left     Slide right →',
+            'C  Camera    Space  Stop    Esc  Exit']
+for label in labels:
     opts={'text':label} if isinstance(label,str) else {'textvariable':label}
     tk.Label(app,**opts,bg='#142436',fg='#59e2ce' if label is status else 'white',font=('Sans',12),pady=10,width=36).pack()
+if twin:
+    from fleet_view import twin_panel
+    twin_panel(app)
 keys={'up':'U','down':'D','left':'L','right':'R','a':'A','i':'I','k':'K','g':'G','m':'M','space':'S'}
 held=set()
 pulse={}
@@ -39,7 +53,7 @@ app.bind('<KeyRelease>',release)
 app.bind('<FocusOut>',clear)
 app.bind('<Button>',lambda _:pulse.update(space=time.monotonic()+.18))      # so does a click into this window
 signal.signal(signal.SIGTERM,lambda *_:app.destroy())
-driver=sp.Popen([sys.executable,'-u',here/'drive.py'],stdin=sp.PIPE,stdout=sp.PIPE,env=dict(os.environ,AMR_WAIT='90'))
+driver=sp.Popen([sys.executable,'-u',here/('twin_drive.py' if twin else 'drive.py')],stdin=sp.PIPE,stdout=sp.PIPE,env=dict(os.environ,AMR_WAIT='90'))
 os.set_blocking(driver.stdout.fileno(),False)
 buffer=b''
 def tick():
@@ -53,7 +67,10 @@ def tick():
         line,buffer=buffer.split(b'\n',1)
         fields=line.decode().split()
         if len(fields)==5:
-            status.set(f'{fields[0]}   {fields[1]}   {fields[2]} mm\nOffset   {fields[3]} / {fields[4]} mm')
+            if twin:
+                status.set(f'{fields[0]}   Tire gap {fields[2]} mm\nFront {fields[3]}   Rear {fields[4]} mm')
+            else:
+                status.set(f'{fields[0]}   {fields[1]}   {fields[2]} mm\nOffset   {fields[3]} / {fields[4]} mm')
     active=held|{k for k,t in pulse.items() if t>time.monotonic()}
     msg='S' if 'space' in active else ''.join(keys.get(k,'') for k in active)
     try:

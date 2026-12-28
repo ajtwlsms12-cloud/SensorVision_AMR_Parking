@@ -14,6 +14,7 @@ LOST     the position is missing or the scan does not fit the map: needs a perso
 FAILED   cannot start here, was pushed off the way or does not move: needs a person
 """
 from collections import namedtuple
+import os
 from math import atan2, copysign, cos, degrees, hypot, inf, pi, remainder, sin, sqrt
 
 import numpy as np
@@ -29,6 +30,8 @@ LENGTH, WIDTH = 1.07, .75               # m from the robot centre: its face, and
 BETWEEN_TIRES, SLOW = .65, .3           # the same half way and the speed when leaving a bay: the tires of a car are .71 m away
 KEEP, GO_ON = .6, .9                    # m kept free in front, m that must be free to go on
 CIRCLE = 1.35                           # m around the centre that must be free to turn (robot corners: 1.20)
+if os.getenv('AMR_PICKUP') == 'wheels':
+    LENGTH, CIRCLE = 1.18, 1.45         # folded outer roller ends at 0.72 + 0.45 m
 CLEAR_FOR = 1.                          # seconds without obstacle before going on
 OFF_WAY = .8                            # m beside the line
 STUCK_AFTER = 4.                        # seconds of wanting to move without moving

@@ -116,6 +116,7 @@ class TireDetector(Node):
 
         self.state.publish(String(data=json.dumps(dict(
             time=newest[0], pose=self.tracker.pose, sighting=self.tracker.seen, target=self.tracker.target,
+            dimensions=car.sizes.tolist() if car else None,
             tires=car.wheels if car else 0, clear_front=clear(ahead), clear_rear=clear(behind)))))
         self.show(car, reason, stamp)
 

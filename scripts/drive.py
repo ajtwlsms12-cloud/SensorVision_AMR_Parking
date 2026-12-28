@@ -19,8 +19,16 @@ from gz.msgs10.odometry_pb2 import Odometry
 from gz.msgs10.model_pb2 import Model
 
 from job_logic import DRIVES,Job,State
+import gripper
 
 TOP=.230
+grip=gripper.Grip() if os.getenv('AMR_PICKUP')=='wheels' else None
+if grip:TOP=gripper.TOP
+arm_time=0.
+def receive_arms(m):
+    global arm_time
+    grip.feedback={k:[j.axis1.position for j in m.joint if j.name.startswith(k+'_')] for k in gripper.GROUPS}
+    arm_time=time.monotonic()
 snapshot=None
 def receive(m):
     global snapshot
@@ -84,6 +92,9 @@ def main():
     try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
     except BlockingIOError:sys.exit('AMR control already active.')
     node=Node()
+    if grip:
+        arms=[node.advertise('/amr/grip/'+k,Double) for k in gripper.GROUPS]
+        node.subscribe(Model,'/amr/grip/state',receive_arms)
     node.subscribe(Pose_V,'/world/parking/dynamic_pose/info',receive)
     pub=node.advertise('/amr/cmd_vel',Twist)
     lift=node.advertise('/amr/lift',Double)
@@ -143,6 +154,10 @@ def main():
                 aligned=g.get('ready',False)
                 carried=up and lifting and g.get('drive',False)
                 if down and not g.get('empty',True):busy=True      # something still rests on the pads
+            if grip:
+                fresh_arms=now-arm_time<.6
+                aligned=bool(sensors and aligned and fresh_arms and not grip.path and gripper.targets(g.get('dimensions')))
+                carried=carried and fresh_arms and grip.locked
             if fresh & set('IK'):
                 if stale or not stopped or keys & set('UDLRA'):
                     warn='STOP';until=now+2
@@ -156,10 +171,15 @@ def main():
                 # Height proposed by lift_monitor.py. If it falls silent, the lift stays where it is
                 if g['phase']!='IDLE':target=clamp(g['target'],TOP)
                 if g['phase']=='REJECT' and down:lifting=False;target=0.;warn='REJECT';until=now+4
+            if grip:
+                points=grip.update(lifting,down,g.get('dimensions') if aligned else None,fresh_arms)
+                for publisher,value in zip(arms,points):publisher.publish(Double(data=value))
+                if lifting and not grip.locked:target=0.
             if target is not None:
                 lift.publish(Double(data=target/3))
                 busy=busy and sensors or abs(h-target)>.002
             if lifting and not up:busy=True
+            if grip and (not fresh_arms or grip.path and not carried):busy=True
             msg=Twist();guided=False
             if auto:
                 # Any key, a moving lift or a car that slipped ends the drive; G has to be pressed again.
@@ -219,6 +239,8 @@ def main():
                 where=[round(dx*1000),round(dy*1000)]
                 if sensors:
                     name=way[2]+(f'({job.number()})' if job.step else '') if auto or now<until and warn in ('ARRIVED','FULL','LOST','FAILED','FINISHED') else 'SENSOR';where=[round(v*1000) for v in g.get('offset') or ()] or ['-','-']
+                if grip and grip.path and down and now>=until:
+                    status=grip.names[grip.index] if lifting else 'RELEASE'
                 print(status,name,round(h*1000),*where,flush=True)
                 report=now
     finally:

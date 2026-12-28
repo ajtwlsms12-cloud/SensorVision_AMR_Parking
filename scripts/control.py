@@ -23,6 +23,8 @@ node=Node()
 poses={}
 def update(msg):
     for p in msg.pose:
+        if p.name=='amr_front':
+            poses['low_amr']=(p.position.x,p.position.y,p.position.z,p.orientation.z,p.orientation.w)
         if p.name in ['low_amr','car_F1-A02','lift']:
             poses[p.name]=(p.position.x,p.position.y,p.position.z,p.orientation.z,p.orientation.w)
 node.subscribe(Pose_V,'/world/parking/dynamic_pose/info',update)

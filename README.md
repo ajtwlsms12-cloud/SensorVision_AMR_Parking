@@ -35,9 +35,12 @@ bash start.sh drive locate
 
 | 명령 | 켜지는 것 |
 |---|---|
+| `bash start.sh fleet` | [250칸 주차장 AMR 15대 순환 주행과 LiDAR·카메라 관제](docs/fleet.md) |
 | `bash start.sh` | 센서 없이 키보드로 운전 |
 | `bash start.sh drive sensors` | 센서로 진입하고 인양 (A, I, K) |
 | `bash start.sh drive locate` | 위의 기능에 더해 위치 찾기와 자동 이동 (G, M) |
+| `bash start.sh drive locate wheels` | [접이식 암 8개로 네 타이어를 잡는 시뮬레이션](docs/wheel-grip.md) |
+| `bash start.sh twin sedan` | [앞축·뒤축 전담 AMR 두 대의 롤러 운반](docs/twin.md). compact, sedan, suv 또는 차량 제원 지정 |
 | `bash start.sh drive mapping` | 지도 새로 그리기 |
 
 ## 키

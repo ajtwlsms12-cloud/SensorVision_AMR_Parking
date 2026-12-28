@@ -76,6 +76,7 @@ class LiftMonitor(Node):
             offset = [p.along, -p.side] if p else None
         self.state.publish(String(data=json.dumps(dict(
             phase=g.phase, note=g.note, target=g.target, ready=g.ready(p), drive=g.phase == 'CARRY',
+            dimensions=self.car.get('dimensions') if p else None,
             empty=load is None or load.mass < EMPTY_MASS, offset=offset,
             load=load and [round(load.mass), round(load.x, 4), round(load.y, 4)]))))
 

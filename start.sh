@@ -3,7 +3,30 @@ set -eo pipefail
 cd "$(dirname "$0")"
 mode=${1:-drive}
 sensors=${2:-}
-usage='Usage: bash start.sh [drive|lite|full] [sensors|locate|mapping]'
+export AMR_PICKUP=${3:-pads}
+if [[ "$mode" == fleet ]]; then
+  export AMR_PICKUP=fleet
+  mode=drive
+  sensors=
+fi
+if [[ "$mode" == twin ]]; then
+  export AMR_CAR=${2:-sedan}
+  case "$AMR_CAR" in
+    compact|sedan|suv|*,*,*,*,*) ;;
+    *) echo "Usage: bash start.sh twin [compact|sedan|suv]" >&2; exit 2 ;;
+  esac
+  export AMR_PICKUP=twin
+  mode=drive
+  sensors=
+fi
+case "$AMR_PICKUP" in
+  fleet) sensors= ;;
+  twin) [[ -n "$sensors" ]] && { echo "Use bash start.sh twin [compact|sedan|suv]"; exit 2; } ;;
+  wheels) sensors=${sensors:-sensors} ;;
+  pads) ;;
+  *) echo "Pickup must be wheels or pads" >&2; exit 2 ;;
+esac
+usage='Usage: bash start.sh fleet | twin [compact|sedan|suv] | [drive|lite|full] [sensors|locate|mapping] [wheels|pads]'
 case "$mode" in
   drive) file=parking-drive.sdf ;;
   lite) file=parking-lite.sdf ;;
@@ -28,7 +51,9 @@ runtime=$(mktemp -d "$XDG_RUNTIME_DIR/amr.XXXXXXXX")
 python3 scripts/prepare.py "$file" "$runtime" $sensors
 /opt/ros/jazzy/lib/ros_gz_bridge/parameter_bridge '/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock' '/world/parking/control@ros_gz_interfaces/srv/ControlWorld' 9>&- &
 bridge=$!
-python3 scripts/keyboard.py 9>&- &
+driver=scripts/keyboard.py
+if [[ "$AMR_PICKUP" == fleet ]]; then driver=scripts/fleet_drive.py; fi
+python3 "$driver" 9>&- &
 controller=$!
 vision=
 if [[ -n "$sensors" ]]; then
